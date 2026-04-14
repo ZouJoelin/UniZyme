@@ -74,8 +74,9 @@ The GitHub repository is intended to stay lightweight. Large data and checkpoint
 - required for reproducing data preprocessing and training
 - `GeoZyme-data.zip`: `https://example.com/GeoZyme-data.zip`, extract to `./data/`
 ### 3. Structure files (Optional)
-- required for reproducing training. If you do not use the release `GeoZyme-pdb.zip`, make sure your own PDB files follow the naming scheme expected by `features/get_features.py`.
-- `GeoZyme-pdb.zip`: `https://example.com/GeoZyme-pdb.zip`, extract to `./features/pdb/`
+- required for reproducing training. If you do not use the release `GeoZyme-main-pdb.zip`, make sure your own PDB files follow the naming scheme expected by `features/get_features.py`.
+- `GeoZyme-main-pdb.zip`: `https://example.com/GeoZyme-main-pdb.zip`, extract to `./features/main/pdb/`
+- `GeoZyme-pretraining-pdb.zip`: `https://example.com/GeoZyme-pretraining-pdb.zip`, extract to `./features/pretraining/pdb/`
 
 
 ----
@@ -111,22 +112,22 @@ Steps for dataset preprocessing is provided in `dataset_preprocess.ipynb`. The n
 
 ### Feature Extraction
 If you have already placed:
-- structures under `./features/pdb/`
+- structures under `./features/main/pdb/`
 - DSSP at `./tools/mkdssp`
 - ProtTrans under `./tools/ProtTrans/Prot-T5-XL-U50/`
 
 then the wrapper script can auto-detect the local tools:
 ```bash
-INPUT_PDB_DIR=./features/pdb \
-OUTPUT_FEATURE_DIR=./features \
+INPUT_PDB_DIR=./features/main/pdb \
+OUTPUT_FEATURE_DIR=./features/main/ \
 GPU=0 \
 bash scripts/extract_features.sh
 ```
 
 You can explicitly set the tool paths if needed:
 ```bash
-INPUT_PDB_DIR=./features/pdb \
-OUTPUT_FEATURE_DIR=./features \
+INPUT_PDB_DIR=./features/main/pdb \
+OUTPUT_FEATURE_DIR=./features/main/ \
 DSSP_BINARY=./tools/mkdssp \
 PROTTRANS_MODEL_NAME_OR_PATH=./tools/Prot-T5-XL-U50 \
 GPU=0 \
