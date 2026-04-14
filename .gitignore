@@ -1,0 +1,34 @@
+__pycache__/
+tmp/
+*.pyc
+*.pyo
+*.pyd
+.Python
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ipynb_checkpoints/
+
+# Local workspace artifacts
+.codex
+_.ipynb
+
+# Generated experiment outputs
+outputs/
+wandb/
+*.log
+
+# Large release assets: host as downloadable packages instead of committing to GitHub
+checkpoints/
+data/ActiveSite/
+data/Tm/
+data/Togt/
+data/Topt/
+data/pHenv/
+data/pHopt/
+data/sol/
+data/dataset_MultiTask_*.csv
+*.pth
+
+.DS_Store

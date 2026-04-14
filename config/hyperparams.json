@@ -1,0 +1,64 @@
+{
+    "dataset": {
+        "batch_size": 16,
+        "valid_ratio": 0.1
+    },
+    "model": {
+        "graph_constructor": {
+            "graph_mode": "radius",
+            "radius": 9,
+            "knn_topk": 30
+        },
+        "graph_unit": {
+            "PLM_dim": 1024,
+            "dssp_dim": 9,
+            "node_geo_dim": 172,
+            "edge_geo_dim": 450,
+            "hidden_dim": 512,
+            "num_layers": 2,
+            "heads": 4,
+            "dropout": 0.1
+        },
+        "regression_head": {
+            "pooling_mode": "topk",
+            "topk": 4,
+            "hidden_dim": 512,
+            "dense_layer_num": 4,
+            "dropout": 0.1
+        },
+        "classification_head": {
+            "pooling_mode": "sum",
+            "topk": 4,
+            "hidden_dim": 512,
+            "dense_layer_num": 4,
+            "dropout": 0.1
+        },
+        "annotation_head": {
+            "hidden_dim": 512,
+            "dense_layer_num": 4,
+            "dropout": 0.1
+        }
+    },
+    "optimizer": {
+        "lr": 0.0001,
+        "beta": [
+            0.9,
+            0.999
+        ],
+        "weight_decay": 0,
+        "eps": 1e-08
+    },
+    "reweighter": {
+        "reweight_method": "none",
+        "bin_num": 14,
+        "lds_kernel": "gaussian",
+        "lds_ks": 5,
+        "lds_sigma": 2
+    },
+    "run": {
+        "epochs_num": 75,
+        "warm_up": 0,
+        "patience": 75,
+        "seed": 42
+    }
+}
