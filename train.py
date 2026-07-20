@@ -159,11 +159,7 @@ def train(model: torch.nn.Module, dataloader, optimizer, scheduler, loss_fn_per_
                 mask_list_per_task[task].append(batch['masks'][task].detach().cpu())
                 pred_list_per_task[task].append(outputs[task].detach().cpu())
 
-        if len(batch_loss_log) > 0:
-            batch_loss_desc = ' '.join([f"{task}:{loss_value:.3f}" for task, loss_value in batch_loss_log.items()])
-            progress_bar.set_description(f"[31mloss: {total_loss.item():.4f} | {batch_loss_desc}[0m")
-        else:
-            progress_bar.set_description(f"[31mloss: {total_loss.item():.4f}[0m")
+        progress_bar.set_description(f"[31mloss: {total_loss.item():.4f}[0m")
 
     result = {"uniprot_id": uniprot_id_list}
     for task in tasks:
@@ -323,10 +319,6 @@ def train_and_validate(model: torch.nn.Module, dataloader_train, dataloader_vali
             best_avg_metric_valid = avg_metric_over_tasks(best_metrics_valid_per_task, task_type, over_metric_reg='R2')
             if obj_max * avg_metric_valid > obj_max * best_avg_metric_valid:
                 torch.save(checkpoint, f"{output_checkpoint_dir}/checkpoint.pth")
-                delete_files = glob.glob(f"{output_root}/best_valid_epoch*.csv")
-                for file in delete_files:
-                    os.remove(file)
-                result_valid.to_csv(f"{output_root}/best_valid_epoch{epoch}.csv", index=False)
                 
                 best_metrics_valid_per_task.update(metrics_valid_per_task)
                 best_epoch_valid = epoch
@@ -342,8 +334,9 @@ def train_and_validate(model: torch.nn.Module, dataloader_train, dataloader_vali
 
         # record epoch progress
         utils.write_log(log, f"Epoch[{epoch}/{epochs_num}] spent_time: {spent_time} lr: {optimizer.param_groups[0]['lr']:.3e};")
-        utils.write_log(log, f"- Train metrics: {'| '.join([f'{task}: {metric2string(metrics_train_per_task[task])}' for task in tasks])}")
-        utils.write_log(log, f"- Valid metrics: {'| '.join([f'{task}: {metric2string(metrics_valid_per_task[task])}' for task in tasks])} {improve_or_not_valid}")
+        filter_metrics = ['R2', 'F1']
+        utils.write_log(log, f"- Train metrics: {'| '.join([f'{task}: {metric2string(metrics_train_per_task[task], filter_metrics)}' for task in tasks])}")
+        utils.write_log(log, f"- Valid metrics: {'| '.join([f'{task}: {metric2string(metrics_valid_per_task[task], filter_metrics)}' for task in tasks])} {improve_or_not_valid}")
 
         if use_wandb:
             wandb_to_log = {}
@@ -492,7 +485,7 @@ if __name__ == "__main__":
 
     dataset_train = get_dataset(data_train, args.feature_dir, pretraining=args.pretraining)
 
-    use_balanced_task_batch = (not args.pretraining) and (not args.disable_balanced_task_batch)
+    use_balanced_task_batch = (not args.pretraining) and (not args.pretrained_checkpoint_filepath) and (not args.disable_balanced_task_batch)
     if use_balanced_task_batch:
         balanced_sampler = BalancedMultiTaskBatchSampler(
             data=data_train,

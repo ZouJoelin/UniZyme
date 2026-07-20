@@ -249,7 +249,9 @@ def Metrics_annotation(target, pred, method_name=None, ax=None, ax_pr=None):
 
 
 
-def metric2string(metrics: dict):
+def metric2string(metrics: dict, filter_metrics=None):
+    if filter_metrics is not None:
+        metrics = {k: v for k, v in metrics.items() if k in filter_metrics}
     metric_string = ''.join([f'{k}: {v:.3f}; ' for k, v in metrics.items()])
 
     return metric_string

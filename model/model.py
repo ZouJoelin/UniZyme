@@ -1,4 +1,6 @@
-import numpy as np
+import math
+from typing import Dict, Optional
+
 import torch
 import torch.nn as nn
 from torch.nn import functional as F
@@ -7,6 +9,44 @@ from torch_geometric.utils import to_dense_batch
 from torch_geometric.nn import TransformerConv
 
 import utils
+
+
+ATOM_NAMES = ("N", "Ca", "C", "O", "R")
+NODE_DISTANCE_PAIRS = (
+    ("Ca", "N"),
+    ("Ca", "C"),
+    ("Ca", "O"),
+    ("N", "C"),
+    ("N", "O"),
+    ("O", "C"),
+    ("R", "N"),
+    ("R", "Ca"),
+    ("R", "C"),
+    ("R", "O"),
+)
+GRAPH_LEVEL_ATTENTION_TASKS = ("pHopt", "Topt", "Tm", "sol")
+
+
+def _rbf(distance, d_min=0.0, d_max=20.0, d_count=16):
+    centers = torch.linspace(d_min, d_max, d_count, device=distance.device).view(1, -1)
+    sigma = (d_max - d_min) / d_count
+    return torch.exp(-((distance.unsqueeze(-1) - centers) / sigma) ** 2)
+
+
+def _local_coord(x_n, x_ca, x_c):
+    u = F.normalize(x_ca - x_n, dim=-1)
+    v = F.normalize(x_c - x_ca, dim=-1)
+    b = F.normalize(u - v, dim=-1)
+    n = F.normalize(torch.cross(u, v, dim=-1), dim=-1)
+    return torch.stack([b, n, torch.cross(b, n, dim=-1)], dim=-1)
+
+
+def _split_atom_positions(pos) -> Dict[str, torch.Tensor]:
+    return {atom_name: pos[:, atom_idx] for atom_idx, atom_name in enumerate(ATOM_NAMES)}
+
+
+def _apply_attention(node_embedding, attention_scores):
+    return node_embedding + node_embedding * attention_scores
 
 
 
@@ -22,97 +62,88 @@ class GraphOptima(nn.Module):
         self.tasks = list(utils.get_tasks(pretraining))
         self.heads = nn.ModuleDict()
         self.attention_heads = nn.ModuleDict()
-        if 'activeSite' in self.tasks:
-            self.activeSite_heads = 1
-            if 'pHopt' in self.tasks:
-                self.heads['pHopt'] = RegressionHead(**regression_head_params)
-                self.activeSite_heads += 1
-            if 'Topt' in self.tasks:
-                self.heads['Topt'] = RegressionHead(**regression_head_params)
-                self.activeSite_heads += 1
-            self.heads['activeSite'] = AnnotationHead(**annotation_head_params, output_dim=self.activeSite_heads)
-        else:
-            if 'pHopt' in self.tasks:
-                self.heads['pHopt'] = RegressionHead(**regression_head_params)
-                self.attention_heads['pHopt_annt'] = AnnotationHead(**annotation_head_params, output_dim=1)
-            if 'Topt' in self.tasks:
-                self.heads['Topt'] = RegressionHead(**regression_head_params)
-                self.attention_heads['Topt_annt'] = AnnotationHead(**annotation_head_params, output_dim=1)
-        if 'Tm' in self.tasks:
-            self.heads['Tm'] = RegressionHead(**regression_head_params)
-            self.attention_heads['Tm_annt'] = AnnotationHead(**annotation_head_params, output_dim=1)
-        if 'sol' in self.tasks:
-            self.heads['sol'] = ClassificationHead(**classification_head_params)
-            self.attention_heads['sol_annt'] = AnnotationHead(**annotation_head_params, output_dim=1)
-
-        if 'pHenv' in self.tasks:
-            self.heads['pHenv'] = RegressionHead(**regression_head_params)
-        if 'Togt' in self.tasks:
-            self.heads['Togt'] = RegressionHead(**regression_head_params)
+        self.activeSite_heads = 0
+        self._build_task_heads(regression_head_params, classification_head_params, annotation_head_params)
 
         self.log_vars = nn.ParameterDict({
             task: nn.Parameter(torch.zeros(1)) for task in self.tasks
         })
 
+    def _has_task(self, task):
+        return task in self.tasks
+
+    def _build_task_heads(self, regression_head_params, classification_head_params, annotation_head_params):
+        for task in ('pHopt', 'Topt', 'Tm', 'pHenv', 'Togt'):
+            if self._has_task(task):
+                self.heads[task] = RegressionHead(**regression_head_params)
+
+        if self._has_task('sol'):
+            self.heads['sol'] = ClassificationHead(**classification_head_params)
+
+        if self._has_task('activeSite'):
+            self.activeSite_heads = 1 + int(self._has_task('pHopt')) + int(self._has_task('Topt'))
+            self.heads['activeSite'] = AnnotationHead(**annotation_head_params, output_dim=self.activeSite_heads)
+        else:
+            for task in ('pHopt', 'Topt'):
+                if self._has_task(task):
+                    self.attention_heads[f'{task}_annt'] = AnnotationHead(**annotation_head_params, output_dim=1)
+
+        for task in ('Tm', 'sol'):
+            if self._has_task(task):
+                self.attention_heads[f'{task}_annt'] = AnnotationHead(**annotation_head_params, output_dim=1)
+
+    def _predict_graph_level_task(self, task, node_embedding, batch_index):
+        dense_embedding, mask = to_dense_batch(node_embedding, batch_index)
+        return self.heads[task](dense_embedding, mask)
+
     def forward(self, batch):
         outputs = {}
 
-        batch['protein'] = self.graph_constructor(batch['protein'])
-        
-        graph_embedding = self.graph_unit(batch['protein'])
+        protein = self.graph_constructor(batch['protein'])
+        batch['protein'] = protein
+        graph_embedding = self.graph_unit(protein)
 
-        if 'activeSite' in self.tasks:
-            activeSite = self.heads['activeSite'](graph_embedding)
-            outputs['activeSite'] = activeSite[:, 0].unsqueeze(-1)
-            if 'pHopt' in self.tasks:
-                pHopt_attn = activeSite[:, 1].unsqueeze(-1)
-                graph_embedding_pHopt = graph_embedding + graph_embedding * pHopt_attn
-            if 'Topt' in self.tasks:
-                if self.activeSite_heads == 3:
-                    Topt_attn = activeSite[:, 2].unsqueeze(-1)
-                else:
-                    Topt_attn = activeSite[:, 1].unsqueeze(-1)
-                graph_embedding_Topt = graph_embedding + graph_embedding * Topt_attn
+        attentive_embeddings = {}
+
+        if self._has_task('activeSite'):
+            active_site_output = self.heads['activeSite'](graph_embedding)
+            outputs['activeSite'] = active_site_output[:, 0].unsqueeze(-1)
+
+            active_site_offset = 1
+            for task in ('pHopt', 'Topt'):
+                if self._has_task(task):
+                    attention_scores = active_site_output[:, active_site_offset].unsqueeze(-1)
+                    attentive_embeddings[task] = _apply_attention(graph_embedding, attention_scores)
+                    active_site_offset += 1
         else:
-            if 'pHopt' in self.tasks:
-                pHopt_attn = self.attention_heads['pHopt_annt'](graph_embedding)
-                graph_embedding_pHopt = graph_embedding + graph_embedding * pHopt_attn
-            if 'Topt' in self.tasks:
-                Topt_attn = self.attention_heads['Topt_annt'](graph_embedding)
-                graph_embedding_Topt = graph_embedding + graph_embedding * Topt_attn
+            for task in ('pHopt', 'Topt'):
+                if self._has_task(task):
+                    attention_scores = self.attention_heads[f'{task}_annt'](graph_embedding)
+                    attentive_embeddings[task] = _apply_attention(graph_embedding, attention_scores)
 
+        for task in ('Tm', 'sol'):
+            if self._has_task(task):
+                attention_scores = self.attention_heads[f'{task}_annt'](graph_embedding)
+                attentive_embeddings[task] = _apply_attention(graph_embedding, attention_scores)
 
-        if 'pHopt' in self.tasks:
-            graph_embedding_pHopt, mask = to_dense_batch(graph_embedding_pHopt, batch['protein'].batch)
-            outputs['pHopt'] = self.heads['pHopt'](graph_embedding_pHopt, mask)
-        if 'Topt' in self.tasks:
-            graph_embedding_Topt, mask = to_dense_batch(graph_embedding_Topt, batch['protein'].batch)
-            outputs['Topt'] = self.heads['Topt'](graph_embedding_Topt, mask)
-        if 'Tm' in self.tasks:
-            Tm_attn = self.attention_heads['Tm_annt'](graph_embedding)
-            graph_embedding_Tm = graph_embedding + graph_embedding * Tm_attn
-            graph_embedding_Tm, mask = to_dense_batch(graph_embedding_Tm, batch['protein'].batch)
-            outputs['Tm'] = self.heads['Tm'](graph_embedding_Tm, mask)
-        if 'sol' in self.tasks:
-            sol_attn = self.attention_heads['sol_annt'](graph_embedding)
-            graph_embedding_sol = graph_embedding + graph_embedding * sol_attn
-            graph_embedding_sol, mask = to_dense_batch(graph_embedding_sol, batch['protein'].batch)
-            outputs['sol'] = self.heads['sol'](graph_embedding_sol, mask)
+        for task in GRAPH_LEVEL_ATTENTION_TASKS:
+            if self._has_task(task):
+                outputs[task] = self._predict_graph_level_task(task, attentive_embeddings[task], protein.batch)
         
-        if 'pHenv' in self.tasks or 'Togt' in self.tasks:
-            graph_embedding, mask = to_dense_batch(graph_embedding, batch['protein'].batch)
-            if 'pHenv' in self.tasks:
-                outputs['pHenv'] = self.heads['pHenv'](graph_embedding, mask)
-            if 'Togt' in self.tasks:
-                outputs['Togt'] = self.heads['Togt'](graph_embedding, mask)
+        if self._has_task('pHenv') or self._has_task('Togt'):
+            dense_graph_embedding, mask = to_dense_batch(graph_embedding, protein.batch)
+            if self._has_task('pHenv'):
+                outputs['pHenv'] = self.heads['pHenv'](dense_graph_embedding, mask)
+            if self._has_task('Togt'):
+                outputs['Togt'] = self.heads['Togt'](dense_graph_embedding, mask)
 
         return outputs
 
 
     def get_task_loss(self, task, raw_loss):
-            precision = torch.exp(-self.log_vars[task])
-            weighted_loss = precision * raw_loss + self.log_vars[task]
-            return weighted_loss
+        precision = torch.exp(-self.log_vars[task])
+        weighted_loss = precision * raw_loss + self.log_vars[task]
+        return weighted_loss
 
 
 class GraphConstructor(nn.Module):
@@ -124,13 +155,10 @@ class GraphConstructor(nn.Module):
 
     def forward(self, protein):
         X_ca = protein.pos[:, 1]
-
         if self.graph_mode == 'radius':
-            edge_index = torch_geometric.nn.radius_graph(
-                X_ca, r=self.radius, batch=protein.batch)
+            edge_index = torch_geometric.nn.radius_graph(X_ca, r=self.radius, batch=protein.batch)
         elif self.graph_mode == 'knn':
-            edge_index = torch_geometric.nn.knn_graph(
-                X_ca, k=self.knn_topk, batch=protein.batch)
+            edge_index = torch_geometric.nn.knn_graph(X_ca, k=self.knn_topk, batch=protein.batch)
         else:
             raise ValueError(f"Unknown graph_mode: {self.graph_mode}")
         protein.edge_index = edge_index
@@ -151,18 +179,19 @@ class GraphUnit(nn.Module):
 
         self.node_geometric_featurizer = NodeGeometricFeaturizer()
         self.edge_geometric_featurizer = EdgeGeometricFeaturizer()
-        self.feature_fuser = ProteinFeatureFusion(plm_dim=PLM_dim, dssp_dim=dssp_dim, 
+        self.feature_fuser = ProteinFeatureFusion(plm_dim=PLM_dim, dssp_dim=dssp_dim,
                                                  node_geo_dim=node_geo_dim, edge_geo_dim=edge_geo_dim)
 
-        self.gnn_layers = nn.ModuleList()
-        for i in range(num_layers):
-            self.gnn_layers.append(
-                GeoGNNLayer(node_dim=self.node_dim if i==0 else hidden_dim,
-                            edge_dim=self.edge_dim if i==0 else hidden_dim,
-                            hidden_dim=hidden_dim,
-                            GTF_heads=heads,
-                            dropout=dropout
-                ))
+        self.gnn_layers = nn.ModuleList([
+            GeoGNNLayer(
+                node_dim=self.node_dim if i == 0 else hidden_dim,
+                edge_dim=self.edge_dim if i == 0 else hidden_dim,
+                hidden_dim=hidden_dim,
+                GTF_heads=heads,
+                dropout=dropout,
+            )
+            for i in range(num_layers)
+        ])
 
     def forward(self, batch):
 
@@ -186,40 +215,16 @@ class NodeGeometricFeaturizer(nn.Module):
         super(NodeGeometricFeaturizer, self).__init__()
 
     def _rbf(self, D, D_min=0., D_max=20., D_count=16):
-        '''
-        Returns an RBF embedding of `torch.Tensor` `D` along a new axis=-1.
-        That is, if `D` has shape [...dims], then the returned tensor will have shape [...dims, D_count].
-        '''
-        D_mu = torch.linspace(D_min, D_max, D_count, device=D.device)
-        D_mu = D_mu.view([1, -1])
-        D_sigma = (D_max - D_min) / D_count
-        D_expand = torch.unsqueeze(D, -1)
-        RBF = torch.exp(-((D_expand - D_mu) / D_sigma) ** 2)
-
-        return RBF
+        return _rbf(D, d_min=D_min, d_max=D_max, d_count=D_count)
 
     def local_coord(self, X_N, X_Ca, X_C):
-
-        u = F.normalize(X_Ca - X_N, dim=-1)
-        v = F.normalize(X_C - X_Ca, dim=-1)
-        b = F.normalize(u - v, dim=-1)
-        n = F.normalize(torch.cross(u, v), dim=-1)
-        local_frame = torch.stack([b, n, torch.cross(b, n)], dim=-1)
-
-        return local_frame
+        return _local_coord(X_N, X_Ca, X_C)
 
     def node_feat_distance(self, X):
-        atom_N = X[:,0]
-        atom_Ca = X[:,1]
-        atom_C = X[:,2]
-        atom_O = X[:,3]
-        atom_R = X[:,4]
-
-        node_list = ['Ca-N', 'Ca-C', 'Ca-O', 'N-C', 'N-O', 'O-C', 'R-N', 'R-Ca', "R-C", 'R-O']
+        atom_positions = _split_atom_positions(X)
         node_dist = []
-        for pair in node_list:
-            atom1, atom2 = pair.split('-')
-            E_vectors = vars()['atom_' + atom1] - vars()['atom_' + atom2]
+        for atom1, atom2 in NODE_DISTANCE_PAIRS:
+            E_vectors = atom_positions[atom1] - atom_positions[atom2]
             rbf = self._rbf(E_vectors.norm(dim=-1))
             node_dist.append(rbf)
         node_dist = torch.cat(node_dist, dim=-1)
@@ -227,9 +232,7 @@ class NodeGeometricFeaturizer(nn.Module):
         return node_dist
 
     def node_feat_direction(self, X, local_coord):
-        X_N = X[:,0]
         X_Ca = X[:,1]
-        X_C = X[:,2]
 
         t = F.normalize(X[:, [0,2,3,4]] - X_Ca.unsqueeze(1), dim=-1)
         node_direction = torch.matmul(t, local_coord).reshape(t.shape[0], -1)
@@ -238,13 +241,7 @@ class NodeGeometricFeaturizer(nn.Module):
 
 
     def forward(self, pos):
-        pos_N = pos[:, 0]
-        pos_CA = pos[:, 1]
-        pos_C = pos[:, 2]
-        pos_O = pos[:, 3]
-        pos_R = pos[:, 4]
-
-        local_coord = self.local_coord(pos_N, pos_CA, pos_C)
+        local_coord = self.local_coord(pos[:, 0], pos[:, 1], pos[:, 2])
         node_geo_distance = self.node_feat_distance(pos)
         node_geo_direction = self.node_feat_direction(pos, local_coord)
 
@@ -258,27 +255,10 @@ class EdgeGeometricFeaturizer(nn.Module):
         super(EdgeGeometricFeaturizer, self).__init__()
 
     def _rbf(self, D, D_min=0., D_max=20., D_count=16):
-        '''
-        Returns an RBF embedding of `torch.Tensor` `D` along a new axis=-1.
-        That is, if `D` has shape [...dims], then the returned tensor will have shape [...dims, D_count].
-        '''
-        D_mu = torch.linspace(D_min, D_max, D_count, device=D.device)
-        D_mu = D_mu.view([1, -1])
-        D_sigma = (D_max - D_min) / D_count
-        D_expand = torch.unsqueeze(D, -1)
-        RBF = torch.exp(-((D_expand - D_mu) / D_sigma) ** 2)
-
-        return RBF
+        return _rbf(D, d_min=D_min, d_max=D_max, d_count=D_count)
 
     def local_coord(self, X_N, X_Ca, X_C):
-
-        u = F.normalize(X_Ca - X_N, dim=-1)
-        v = F.normalize(X_C - X_Ca, dim=-1)
-        b = F.normalize(u - v, dim=-1)
-        n = F.normalize(torch.cross(u, v), dim=-1)
-        local_frame = torch.stack([b, n, torch.cross(b, n)], dim=-1)
-
-        return local_frame
+        return _local_coord(X_N, X_Ca, X_C)
 
     def _quaternions(self, R):
         """ Convert a batch of 3D rotations [R] to quaternions [Q]
@@ -310,7 +290,7 @@ class EdgeGeometricFeaturizer(nn.Module):
 
         frequency = torch.exp(
             torch.arange(0, num_embeddings, 2, dtype=torch.float32, device=edge_index.device)
-            * -(np.log(10000.0) / num_embeddings)
+            * -(math.log(10000.0) / num_embeddings)
         )
         angles = d.unsqueeze(-1) * frequency
         PE = torch.cat((torch.cos(angles), torch.sin(angles)), -1)
@@ -318,17 +298,11 @@ class EdgeGeometricFeaturizer(nn.Module):
         return PE
 
     def edge_feat_distance(self, X, edge_index):
-        atom_N = X[:,0]
-        atom_Ca = X[:,1]
-        atom_C = X[:,2]
-        atom_O = X[:,3]
-        atom_R = X[:,4]
-
-        atom_list = ["N", "Ca", "C", "O", "R"]
+        atom_positions = _split_atom_positions(X)
         edge_dist = []
-        for atom1 in atom_list:
-            for atom2 in atom_list:
-                E_vectors = vars()['atom_' + atom1][edge_index[0]] - vars()['atom_' + atom2][edge_index[1]]
+        for atom1 in ATOM_NAMES:
+            for atom2 in ATOM_NAMES:
+                E_vectors = atom_positions[atom1][edge_index[0]] - atom_positions[atom2][edge_index[1]]
                 rbf = self._rbf(E_vectors.norm(dim=-1))
                 edge_dist.append(rbf)
         edge_dist = torch.cat(edge_dist, dim=-1)
@@ -336,9 +310,7 @@ class EdgeGeometricFeaturizer(nn.Module):
         return edge_dist
 
     def edge_feat_direction_orientation(self, X, edge_index, local_coord):
-        X_N = X[:,0]
         X_Ca = X[:,1]
-        X_C = X[:,2]
 
         node_j, node_i = edge_index
 
@@ -361,9 +333,9 @@ class EdgeGeometricFeaturizer(nn.Module):
         edge_idx_distance = self.positional_embeddings(edge_index)
         edge_geo_distance = self.edge_feat_distance(pos, edge_index)
         edge_geo_direction, edge_geo_orientation = self.edge_feat_direction_orientation(pos, edge_index, local_coord)
-        egde_feat = torch.cat([edge_idx_distance, edge_geo_distance, edge_geo_direction, edge_geo_orientation], dim=-1)
+        edge_feat = torch.cat([edge_idx_distance, edge_geo_distance, edge_geo_direction, edge_geo_orientation], dim=-1)
 
-        return egde_feat
+        return edge_feat
 
 
 
@@ -446,9 +418,9 @@ class EdgeLayer(nn.Module):
 
 
 
-class RegressionHead(nn.Module):
+class _PooledGraphHeadBase(nn.Module):
     def __init__(self, topk, hidden_dim, dense_layer_num, dropout, pooling_mode='topk'):
-        super(RegressionHead, self).__init__()
+        super().__init__()
 
         self.pooling_mode = pooling_mode
         self.topk = topk
@@ -464,124 +436,69 @@ class RegressionHead(nn.Module):
                     nn.Dropout(dropout)
                 )
             )
-        self.reg_head = nn.Linear(hidden_dim, 1)
-        
-    def forward(self, h_V, mask=None):
-        if mask is not None:
-            mask_expand = mask.unsqueeze(-1).expand_as(h_V)
+
+    def _pool(self, h_V, mask: Optional[torch.Tensor] = None):
+        mask_expand = mask.unsqueeze(-1).expand_as(h_V) if mask is not None else None
 
         if self.pooling_mode == 'topk':
             if mask is not None:
-                h_V_masked = h_V.masked_fill(mask_expand == 0, float('-inf'))
-                h_V_top, _ = torch.topk(h_V_masked, k=self.topk, dim=1, sorted=True)
-                h_V = torch.mean(h_V_top, dim=1)
-            else:
-                h_V, _ = torch.topk(h_V, k=self.topk, dim=1, sorted=True)
-                h_V = torch.mean(h_V, dim=1)
-        
-        elif self.pooling_mode == 'min':
+                h_V = h_V.masked_fill(mask_expand == 0, float('-inf'))
+            h_V, _ = torch.topk(h_V, k=self.topk, dim=1, sorted=True)
+            return torch.mean(h_V, dim=1)
+
+        if self.pooling_mode == 'min':
             if mask is not None:
                 h_V = h_V.masked_fill(mask_expand == 0, float('inf'))
             h_V, _ = torch.min(h_V, dim=1)
-        
-        elif self.pooling_mode == 'max':
+            return h_V
+
+        if self.pooling_mode == 'max':
             if mask is not None:
                 h_V = h_V.masked_fill(mask_expand == 0, float('-inf'))
             h_V, _ = torch.max(h_V, dim=1)
-        
-        elif self.pooling_mode == 'mean':
+            return h_V
+
+        if self.pooling_mode == 'mean':
             if mask is not None:
                 sum_V = torch.sum(h_V * mask_expand, dim=1)
                 count = torch.clamp(mask.sum(dim=1, keepdim=True), min=1e-9)
-                h_V = sum_V / count
-            else:
-                h_V = torch.mean(h_V, dim=1)
-        
-        elif self.pooling_mode == 'sum':
+                return sum_V / count
+            return torch.mean(h_V, dim=1)
+
+        if self.pooling_mode == 'sum':
             if mask is not None:
-                h_V = torch.sum(h_V * mask_expand, dim=1)
-            else:
-                h_V = torch.sum(h_V, dim=1)
-        
-        else:
-            raise ValueError(f"Unknown pooling_mode: {self.pooling_mode}")
-        
+                return torch.sum(h_V * mask_expand, dim=1)
+            return torch.sum(h_V, dim=1)
+
+        raise ValueError(f"Unknown pooling_mode: {self.pooling_mode}")
+
+    def _encode(self, h_V, mask: Optional[torch.Tensor] = None):
+        h_V = self._pool(h_V, mask)
         h_V = self.layernorm(h_V)
         h_V = self.dropout(h_V)
         for layer in self.dense_layers:
             h_V = h_V + layer(h_V)
+        return h_V
+
+
+class RegressionHead(_PooledGraphHeadBase):
+    def __init__(self, topk, hidden_dim, dense_layer_num, dropout, pooling_mode='topk'):
+        super(RegressionHead, self).__init__(topk, hidden_dim, dense_layer_num, dropout, pooling_mode)
+        self.reg_head = nn.Linear(hidden_dim, 1)
         
-        output_reg = self.reg_head(h_V)
+    def forward(self, h_V, mask=None):
+        output_reg = self.reg_head(self._encode(h_V, mask))
         return output_reg
 
 
 
-class ClassificationHead(nn.Module):
+class ClassificationHead(_PooledGraphHeadBase):
     def __init__(self, topk, hidden_dim, dense_layer_num, dropout, pooling_mode='topk'):
-        super(ClassificationHead, self).__init__()
-
-        self.pooling_mode = pooling_mode
-        self.topk = topk
-        self.layernorm = nn.LayerNorm(hidden_dim)
-        self.dropout = nn.Dropout(dropout)
-        self.dense_layers = nn.ModuleList()
-        for _ in range(dense_layer_num):
-            self.dense_layers.append(
-                nn.Sequential(
-                    nn.Linear(hidden_dim, hidden_dim),
-                    nn.LayerNorm(hidden_dim),
-                    nn.ELU(),
-                    nn.Dropout(dropout)
-                )
-            )
+        super(ClassificationHead, self).__init__(topk, hidden_dim, dense_layer_num, dropout, pooling_mode)
         self.cls_head = nn.Linear(hidden_dim, 1)
 
     def forward(self, h_V, mask=None):
-        if mask is not None:
-            mask_expand = mask.unsqueeze(-1).expand_as(h_V)
-
-        if self.pooling_mode == 'topk':
-            if mask is not None:
-                h_V_masked = h_V.masked_fill(mask_expand == 0, float('-inf'))
-                h_V_top, _ = torch.topk(h_V_masked, k=self.topk, dim=1, sorted=True)
-                h_V = torch.mean(h_V_top, dim=1)
-            else:
-                h_V, _ = torch.topk(h_V, k=self.topk, dim=1, sorted=True)
-                h_V = torch.mean(h_V, dim=1)
-        
-        elif self.pooling_mode == 'min':
-            if mask is not None:
-                h_V = h_V.masked_fill(mask_expand == 0, float('inf'))
-            h_V, _ = torch.min(h_V, dim=1)
-        
-        elif self.pooling_mode == 'max':
-            if mask is not None:
-                h_V = h_V.masked_fill(mask_expand == 0, float('-inf'))
-            h_V, _ = torch.max(h_V, dim=1)
-        
-        elif self.pooling_mode == 'mean':
-            if mask is not None:
-                sum_V = torch.sum(h_V * mask_expand, dim=1)
-                count = torch.clamp(mask.sum(dim=1, keepdim=True), min=1e-9)
-                h_V = sum_V / count
-            else:
-                h_V = torch.mean(h_V, dim=1)
-        
-        elif self.pooling_mode == 'sum':
-            if mask is not None:
-                h_V = torch.sum(h_V * mask_expand, dim=1)
-            else:
-                h_V = torch.sum(h_V, dim=1)
-
-        else:
-            raise ValueError(f"Unknown pooling_mode: {self.pooling_mode}")
-        
-        h_V = self.layernorm(h_V)
-        h_V = self.dropout(h_V)
-        for layer in self.dense_layers:
-            h_V = h_V + layer(h_V)
-        
-        output_cls = self.cls_head(h_V)
+        output_cls = self.cls_head(self._encode(h_V, mask))
         output_cls = torch.sigmoid(output_cls)
         return output_cls
 
@@ -590,6 +507,7 @@ class ClassificationHead(nn.Module):
 class AnnotationHead(nn.Module):
     def __init__(self, hidden_dim, dense_layer_num, dropout, output_dim):
         super(AnnotationHead, self).__init__()
+        # Keep the full constructor signature to stay config-compatible with existing checkpoints.
 
         self.ann_head = nn.Sequential(
             nn.Linear(hidden_dim, hidden_dim, bias=True),
@@ -601,14 +519,14 @@ class AnnotationHead(nn.Module):
         output_ann = self.ann_head(h_V)
         output_ann = torch.sigmoid(output_ann)
         return output_ann
-    
+
+
 def get_model(model_hyperparams, pretraining: bool = False):
-    model = GraphOptima(
-                model_hyperparams.graph_constructor, 
-                model_hyperparams.graph_unit, 
-                model_hyperparams.regression_head,
-                model_hyperparams.classification_head,
-                model_hyperparams.annotation_head,
-                pretraining=pretraining
-            )
-    return model
+    return GraphOptima(
+        model_hyperparams.graph_constructor,
+        model_hyperparams.graph_unit,
+        model_hyperparams.regression_head,
+        model_hyperparams.classification_head,
+        model_hyperparams.annotation_head,
+        pretraining=pretraining,
+    )
