@@ -1,4 +1,4 @@
-name: GeoZyme
+name: UniZyme
 channels:
   - conda-forge
   - bioconda

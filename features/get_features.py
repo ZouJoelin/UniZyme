@@ -1,6 +1,6 @@
-"""Generate GeoZyme features from PDB structures.
+"""Generate UniZyme features from PDB structures.
 
-The current GeoZyme dataloader expects four feature groups for every protein id:
+The current UniZyme dataloader expects four feature groups for every protein id:
 
 - seq/<protein_id>.pkl
 - coord/<protein_id>.pt
@@ -59,7 +59,7 @@ SEQUENCE_ALIGNER.extend_gap_score = 0.0
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Generate GeoZyme structural features.")
+    parser = argparse.ArgumentParser(description="Generate UniZyme structural features.")
     parser.add_argument(
         "--input_pdb_dir",
         type=Path,

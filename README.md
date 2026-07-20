@@ -1,6 +1,6 @@
-# GeoZyme
+# UniZyme
 
-GeoZyme is a multi-task enzyme property prediction project based on protein structure graphs. The open-source release is organized around two fixed modes:
+UniZyme is a multi-task enzyme property prediction project based on protein structure graphs. The open-source release is organized around two fixed modes:
 
 - main-task mode: `pHopt`, `Topt`, `Tm`, `sol`
 - pretraining mode: `pHenv`, `Togt`
@@ -31,9 +31,9 @@ Prediction entrypoints are restricted as follows:
 ### 1. Create the base conda environment
 
 ```bash
-cd GeoZyme
+cd UniZyme
 conda env create -f environment.yml
-conda activate GeoZyme
+conda activate UniZyme
 ```
 
 `environment.yml` contains the common Python runtime and general scientific dependencies.
@@ -51,7 +51,7 @@ pip install torchdrug==0.2.1 torchmetrics
 
 ### 3. Extra Tools:
 
-GeoZyme needs two non-repo assets for full feature extraction and offline reproduction.
+UniZyme needs two non-repo assets for full feature extraction and offline reproduction.
 
 - DSSP
 Place the `mkdssp` executable at ``./tools/mkdssp``. You can obtain the binary from the official DSSP repository.
@@ -68,15 +68,15 @@ The GitHub repository is intended to stay lightweight. Large data and checkpoint
 
 ### 1. Checkpoints
 - required for inference
-- `GeoZyme-checkpoints.zip`: `https://example.com/GeoZyme-checkpoints.zip`, extract to `./checkpoints/`
+- `UniZyme-checkpoints.zip`: `https://example.com/UniZyme-checkpoints.zip`, extract to `./checkpoints/`
 
 ### 2. Training data (Optional)
 - required for reproducing data preprocessing and training
-- `GeoZyme-data.zip`: `https://example.com/GeoZyme-data.zip`, extract to `./data/`
+- `UniZyme-data.zip`: `https://example.com/UniZyme-data.zip`, extract to `./data/`
 ### 3. Structure files (Optional)
-- required for reproducing training. If you do not use the release `GeoZyme-main-pdb.zip`, make sure your own PDB files follow the naming scheme expected by `features/get_features.py`.
-- `GeoZyme-main-pdb.zip`: `https://example.com/GeoZyme-main-pdb.zip`, extract to `./features/main/pdb/`
-- `GeoZyme-pretraining-pdb.zip`: `https://example.com/GeoZyme-pretraining-pdb.zip`, extract to `./features/pretraining/pdb/`
+- required for reproducing training. If you do not use the release `UniZyme-main-pdb.zip`, make sure your own PDB files follow the naming scheme expected by `features/get_features.py`.
+- `UniZyme-main-pdb.zip`: `https://example.com/UniZyme-main-pdb.zip`, extract to `./features/main/pdb/`
+- `UniZyme-pretraining-pdb.zip`: `https://example.com/UniZyme-pretraining-pdb.zip`, extract to `./features/pretraining/pdb/`
 
 
 ----
@@ -107,7 +107,7 @@ bash scripts/predict_demo.sh
 ## Usage
 
 ### Dataset Preprocessing 
-Steps for dataset preprocessing is provided in `dataset_preprocess.ipynb`. The notebook reads the raw CSV files, performs cleaning and filtering, and outputs the final CSV files used for training is provided in [GeoZyme-data.zip](https://example.com/GeoZyme-data.zip).
+Steps for dataset preprocessing is provided in `dataset_preprocess.ipynb`. The notebook reads the raw CSV files, performs cleaning and filtering, and outputs the final CSV files used for training is provided in [UniZyme-data.zip](https://example.com/UniZyme-data.zip).
 
 
 ### Feature Extraction

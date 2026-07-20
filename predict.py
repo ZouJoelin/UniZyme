@@ -1,5 +1,5 @@
 import os
-os.environ.setdefault("MPLCONFIGDIR", os.path.join("/tmp", "geozyme-matplotlib"))
+os.environ.setdefault("MPLCONFIGDIR", os.path.join("/tmp", "unizyme-matplotlib"))
 
 import argparse
 from tqdm import tqdm

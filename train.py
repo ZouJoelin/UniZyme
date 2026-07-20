@@ -1,5 +1,5 @@
 import os
-os.environ.setdefault("MPLCONFIGDIR", os.path.join("/tmp", "geozyme-matplotlib"))
+os.environ.setdefault("MPLCONFIGDIR", os.path.join("/tmp", "unizyme-matplotlib"))
 
 import sys
 import argparse
@@ -435,7 +435,7 @@ if __name__ == "__main__":
     utils.write_log(log, f"==================== Training  @{utils.get_current_time()} ====================")
     if args.use_wandb:
         name = f"{run_id}-{mode_name}"
-        wandb.init(project="GeoZyme", group=run_id, name=name)
+        wandb.init(project="UniZyme", group=run_id, name=name)
         wandb.config.update(hyperparams.dict)
         wandb.config.update({"mode": mode_name, "tasks": tasks})
 
