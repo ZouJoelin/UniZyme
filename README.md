@@ -1,15 +1,16 @@
 # UniZyme
 
+## 📑 Introduction
 UniZyme is a multi-task enzyme property prediction project based on protein structure graphs. The open-source release is organized around two fixed modes:
 
 - main-task mode: `pHopt`, `Topt`, `Tm`, `sol`
 - pretraining mode: `pHenv`, `Togt`
 
+<img src="img/architecture.png" alt="architecture">
+
 The repository contains the cleaned training code, the dataset preprocessing notebook, the feature extraction pipeline, a demo package, and command-line shell wrappers under `scripts/`.
 
-
-
-## Tasks
+### Tasks
 
 | Task | Type | Mode | Description |
 | --- | --- | --- | --- |
@@ -26,7 +27,7 @@ Prediction entrypoints are restricted as follows:
 - `predict_pretraining.sh` supports `pHenv`, `Togt`
 
 ----
-## Environment Setup
+## 🚀 Environment Setup
 
 ### 1. Create the base conda environment
 
@@ -62,7 +63,7 @@ Download the ProtTrans weights from the official Zenodo release:
 
 
 ----
-## Release Assets
+## 🧬 Release Assets
 
 The GitHub repository is intended to stay lightweight. Large data and checkpoints should be distributed through release packages instead of Git history.
 
@@ -80,7 +81,7 @@ The GitHub repository is intended to stay lightweight. Large data and checkpoint
 
 
 ----
-## Quick Start
+## 🔥 Quick Start
 
 The repository already includes a small demo FASTA and precomputed demo features.
 
@@ -104,7 +105,7 @@ bash scripts/predict_demo.sh
 ```
 
 ----
-## Usage
+## 📚 Usage
 
 ### Dataset Preprocessing 
 Steps for dataset preprocessing is provided in `dataset_preprocess.ipynb`. The notebook reads the raw CSV files, performs cleaning and filtering, and outputs the final CSV files used for training is provided in [UniZyme-data.zip](https://example.com/UniZyme-data.zip).
@@ -164,9 +165,9 @@ bash scripts/train_pretraining.sh
 ```
 
 
-## Evaluation
+### Evaluation
 
-### Main-task evaluation
+#### 1. Main-task evaluation
 ```bash
 FEATURE_DIR=/path/to/main_multitask_features \
 CHECKPOINT_FILEPATH=./checkpoints/checkpoint.pth \
@@ -175,7 +176,7 @@ GPU=0 \
 bash scripts/evaluate_main.sh
 ```
 
-### Pretraining evaluation
+#### 2. Pretraining evaluation
 ```bash
 FEATURE_DIR=/path/to/pHenvTogt_features \
 CHECKPOINT_FILEPATH=./checkpoints/checkpoint_pretraining.pth \
@@ -207,4 +208,6 @@ OUTPUT_FILENAME=./outputs/predict_pretraining.csv \
 GPU=0 \
 bash scripts/predict_pretraining.sh
 ```
+
+## 🙌 Citation and contact
 
