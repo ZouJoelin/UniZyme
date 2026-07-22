@@ -69,15 +69,15 @@ The GitHub repository is intended to stay lightweight. Large data and checkpoint
 
 ### 1. Checkpoints
 - required for inference
-- `UniZyme-checkpoints.zip`: `https://example.com/UniZyme-checkpoints.zip`, extract to `./checkpoints/`
+- `UniZyme-checkpoints.zip`: `https://zenodo.org/records/21476833/files/UniZyme-checkpoints.zip`, extract to `./checkpoints/`
 
 ### 2. Training data (Optional)
 - required for reproducing data preprocessing and training
-- `UniZyme-data.zip`: `https://example.com/UniZyme-data.zip`, extract to `./data/`
+- `UniZyme-data.zip`: `https://zenodo.org/records/21476833/files/UniZyme-data.zip`, extract to `./data/`
 ### 3. Structure files (Optional)
 - required for reproducing training. If you do not use the release `UniZyme-main-pdb.zip`, make sure your own PDB files follow the naming scheme expected by `features/get_features.py`.
-- `UniZyme-main-pdb.zip`: `https://example.com/UniZyme-main-pdb.zip`, extract to `./features/main/pdb/`
-- `UniZyme-pretraining-pdb.zip`: `https://example.com/UniZyme-pretraining-pdb.zip`, extract to `./features/pretraining/pdb/`
+- `UniZyme-main-pdb.zip`: `https://zenodo.org/records/21476833/files/UniZyme-main-pdb.zip`, extract to `./features/main/pdb/`
+- `UniZyme-pretraining-pdb.zip`: `https://zenodo.org/records/21476833/files/UniZyme-pretraining-pdb.zip`, extract to `./features/pretraining/pdb/`
 
 
 ----
@@ -105,10 +105,10 @@ bash scripts/predict_demo.sh
 ```
 
 ----
-## 📚 Usage
+## 📚 Run on your own data
 
 ### Dataset Preprocessing 
-Steps for dataset preprocessing is provided in `dataset_preprocess.ipynb`. The notebook reads the raw CSV files, performs cleaning and filtering, and outputs the final CSV files used for training is provided in [UniZyme-data.zip](https://example.com/UniZyme-data.zip).
+Steps for dataset preprocessing is provided in `dataset_preprocess.ipynb`. The notebook reads the raw CSV files, performs cleaning and filtering, and outputs the final CSV files used for training is provided in [UniZyme-data.zip](https://zenodo.org/records/21476833/files/UniZyme-data.zip).
 
 
 ### Feature Extraction
